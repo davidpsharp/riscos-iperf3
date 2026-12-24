@@ -209,7 +209,11 @@ iperf_tcp_listen(struct iperf_test *test)
 	 * More details in the comments in netannounce().
 	 */
 	if (test->settings->domain == AF_UNSPEC && !test->bind_address) {
+#if defined(__riscos__)
+	    hints.ai_family = AF_INET;	/* RISC OS port: no IPv6 */
+#else
 	    hints.ai_family = AF_INET6;
+#endif /* __riscos__ */
 	}
 	else {
 	    hints.ai_family = test->settings->domain;

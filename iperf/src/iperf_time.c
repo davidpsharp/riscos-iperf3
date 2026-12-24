@@ -31,7 +31,83 @@
 #include "iperf_config.h"
 #include "iperf_time.h"
 
-#ifdef HAVE_CLOCK_GETTIME
+#if defined(__riscos__)
+
+/*
+ * RISC OS port: UnixLib's clocks count centiseconds. The HAL's counter 0 counts
+ * down once a centisecond, so the monotonic time plus how far it has got gives
+ * microseconds. A machine without that counter keeps centiseconds.
+ */
+#include <stdint.h>
+#include <sys/time.h>
+#include <kernel.h>
+#include <swis.h>
+
+static uint64_t
+riscos_now_us(void)
+{
+    static unsigned int rate, period, last_cs, wraps;
+    static uint64_t last;
+    unsigned int cs, cs2, count;
+    uint64_t us;
+
+    if (rate == 0) {
+        if (_swix(OS_Hardware, _IN(0)|_INR(8,9)|_OUT(0), 0, 0, 19, &rate) != NULL ||
+            _swix(OS_Hardware, _IN(0)|_INR(8,9)|_OUT(0), 0, 0, 20, &period) != NULL ||
+            rate == 0 || period == 0) {
+            rate = 1;
+            period = 0;
+        }
+    }
+    do {
+        _swix(OS_ReadMonotonicTime, _OUT(0), &cs);
+        count = period;
+        if (period != 0)
+            _swix(OS_Hardware, _IN(0)|_INR(8,9)|_OUT(0), 0, 0, 21, &count);
+        _swix(OS_ReadMonotonicTime, _OUT(0), &cs2);
+    } while (cs != cs2);
+    if (cs < last_cs)
+        wraps++;
+    last_cs = cs;
+    us = (((uint64_t) wraps << 32) | cs) * 10000;
+    if (period != 0 && count <= period)
+        us += (uint64_t) (period - count) * 1000000 / rate;
+    if (us < last)		/* the counter reloads just before the tick */
+        us = last;
+    last = us;
+    return us;
+}
+
+int
+iperf_time_now(struct iperf_time *now)
+{
+    uint64_t us = riscos_now_us();
+
+    now->secs = (uint32_t) (us / 1000000);
+    now->usecs = (uint32_t) (us % 1000000);
+    return 0;
+}
+
+int
+iperf_time_now_wallclock(struct iperf_time *now)
+{
+    static uint64_t base;	/* wall clock less monotonic time, so it's as fine */
+    uint64_t us = riscos_now_us();
+
+    if (base == 0) {
+        struct timeval tv;
+        int result = gettimeofday(&tv, NULL);
+        if (result != 0)
+            return result;
+        base = (uint64_t) tv.tv_sec * 1000000 + tv.tv_usec - us;
+    }
+    us += base;
+    now->secs = (uint32_t) (us / 1000000);
+    now->usecs = (uint32_t) (us % 1000000);
+    return 0;
+}
+
+#elif defined(HAVE_CLOCK_GETTIME)
 
 #include <time.h>
 

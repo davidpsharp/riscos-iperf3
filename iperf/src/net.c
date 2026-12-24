@@ -119,6 +119,18 @@ timeout_connect(int s, const struct sockaddr *name, socklen_t namelen,
 			ret = -1;
 	}
 
+#if defined(__riscos__)
+	/* RISC OS port: some systems' sockets don't say that a connection was refused */
+	if (ret == 0) {
+		struct sockaddr_storage peer;
+		socklen_t peerlen = sizeof(peer);
+		if (getpeername(s, (struct sockaddr *) &peer, &peerlen) != 0) {
+			errno = ECONNREFUSED;
+			ret = -1;
+		}
+	}
+#endif /* __riscos__ */
+
 	if (timeout != -1 && fcntl(s, F_SETFL, flags) == -1)
 		ret = -1;
 
@@ -311,7 +323,11 @@ netannounce(int domain, int proto, const char *local, const char *bind_dev, int 
      * result structure is set to AF_INET6.
      */
     if (domain == AF_UNSPEC && !local) {
+#if defined(__riscos__)
+	hints.ai_family = AF_INET;	/* RISC OS port: no IPv6 */
+#else
 	hints.ai_family = AF_INET6;
+#endif /* __riscos__ */
     }
     else {
 	hints.ai_family = domain;

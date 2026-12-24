@@ -688,6 +688,8 @@ iperf_run_client(struct iperf_test * test)
                     (test->state == TEST_RUNNING && !test->reverse) ? &write_set : NULL,
                     NULL,
                     timeout);
+#elif defined(IPERF_SINGLE_THREAD)
+	result = iperf_streams_select(test, &read_set, &write_set, timeout);
 #else
 	result = select(test->max_fd + 1, &read_set, &write_set, NULL, timeout);
 #endif // __vxworks or __VXWORKS__
@@ -727,6 +729,10 @@ iperf_run_client(struct iperf_test * test)
 		}
 		FD_CLR(test->ctrl_sck, &read_set);
 	    }
+#if defined(IPERF_SINGLE_THREAD)
+	    if (iperf_streams_run(test, &read_set, &write_set) < 0)
+		goto cleanup_and_fail;
+#endif /* IPERF_SINGLE_THREAD */
 	}
 
 	if (test->state == TEST_RUNNING) {
@@ -735,6 +741,10 @@ iperf_run_client(struct iperf_test * test)
 	    if (startup) {
 	        startup = 0;
 
+#if defined(IPERF_SINGLE_THREAD)
+                if (iperf_streams_start(test) < 0)
+                    goto cleanup_and_fail;
+#else
                 /* Create and spin up threads */
                 pthread_attr_t attr;
                 if (pthread_attr_init(&attr) != 0) {
@@ -759,6 +769,7 @@ iperf_run_client(struct iperf_test * test)
                     i_errno = IEPTHREADATTRDESTROY;
                     goto cleanup_and_fail;
                 }
+#endif /* IPERF_SINGLE_THREAD */
 
 	    }
 

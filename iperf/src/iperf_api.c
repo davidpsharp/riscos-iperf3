@@ -980,7 +980,7 @@ iperf_on_connect(struct iperf_test *test)
     unsigned long long now_millisecs;
 
     iperf_time_now_wallclock(&now);
-    now_millisecs = (time_t) iperf_time_in_usecs(&now) / 1000;
+    now_millisecs = iperf_time_in_usecs(&now) / 1000;	/* RISC OS port: no cast, time_t is 32 bits */
     now_secs = (time_t) (now_millisecs / 1000);
 
     (void) strftime(now_str, sizeof(now_str), rfc1123_fmt, gmtime(&now_secs));
@@ -2204,7 +2204,11 @@ iperf_send_mt(struct iperf_stream *sp)
     if (test->settings->burst != 0)
         multisend = test->settings->burst;
     else if (test->settings->rate == 0)
+#if defined(IPERF_SINGLE_THREAD)
+        multisend = 1;	/* iperf_streams_run() repeats it, in turn with the other streams */
+#else
         multisend = test->multisend;
+#endif /* IPERF_SINGLE_THREAD */
     else
         multisend = 1;	/* nope */
 
@@ -2280,6 +2284,118 @@ iperf_recv_mt(struct iperf_stream *sp)
 
     return 0;
 }
+
+#if defined(IPERF_SINGLE_THREAD)
+/*
+ * RISC OS port: the streams' work, done from the main loop of the client or server.
+ */
+
+/* Calls to iperf_send_mt() or iperf_recv_mt() a stream may make per select() */
+#define STREAM_TURNS 64
+
+/* Hand the streams to the main loop (where threads would be created). */
+int
+iperf_streams_start(struct iperf_test *test)
+{
+    struct iperf_stream *sp;
+
+    SLIST_FOREACH(sp, &test->streams, streams) {
+        if (setnonblocking(sp->socket, 1) < 0) {
+            i_errno = IECREATESTREAM;
+            return -1;
+        }
+        sp->io_active = 1;
+    }
+    return 0;
+}
+
+/* select() on the caller's sets plus the streams that can make progress. */
+int
+iperf_streams_select(struct iperf_test *test, fd_set *read_set, fd_set *write_set, struct timeval *timeout)
+{
+    struct iperf_stream *sp;
+    struct iperf_time now, elapsed;
+    struct timeval tv;
+    int64_t wait_us = -1, us;
+    int max_fd = test->max_fd;
+
+    SLIST_FOREACH(sp, &test->streams, streams) {
+        if (!sp->io_active || sp->done)
+            continue;
+        if (sp->sender) {
+            if (test->done)
+                continue;
+            if (!sp->green_light) {
+                iperf_time_now(&now);
+                iperf_check_throttle(sp, &now);
+            }
+            if (!sp->green_light) {
+                /* How long until this stream is back down to its rate */
+                iperf_time_diff(&sp->result->start_time_fixed, &now, &elapsed);
+                us = (int64_t) (sp->result->bytes_sent * 8.0 * SEC_TO_US / test->settings->rate)
+                    - (int64_t) iperf_time_in_usecs(&elapsed);
+                if (us < 0)
+                    us = 0;
+                if (wait_us < 0 || us < wait_us)
+                    wait_us = us;
+                continue;
+            }
+            FD_SET(sp->socket, write_set);
+        } else
+            FD_SET(sp->socket, read_set);
+        if (sp->socket > max_fd)
+            max_fd = sp->socket;
+    }
+
+    /* The caller looks at its timeout afterwards, so leave that alone */
+    if (timeout != NULL)
+        tv = *timeout;
+    if (wait_us >= 0 && (timeout == NULL || wait_us < tv.tv_sec * (int64_t) SEC_TO_US + tv.tv_usec)) {
+        tv.tv_sec = wait_us / SEC_TO_US;
+        tv.tv_usec = wait_us % SEC_TO_US;
+        timeout = &tv;
+    }
+    return select(max_fd + 1, read_set, write_set, NULL, timeout != NULL ? &tv : NULL);
+}
+
+/*
+ * Send and receive on the streams that select() found ready, a call each in turn
+ * so that no stream starves another. A stream that has had enough leaves its set.
+ */
+int
+iperf_streams_run(struct iperf_test *test, fd_set *read_set, fd_set *write_set)
+{
+    struct iperf_stream *sp;
+    fd_set *set;
+    iperf_size_t before;
+    int turn, r, busy = 1;
+
+    for (turn = 0; busy && turn < STREAM_TURNS; turn++) {
+        busy = 0;
+        SLIST_FOREACH(sp, &test->streams, streams) {
+            set = sp->sender ? write_set : read_set;
+            if (!sp->io_active || sp->done || !FD_ISSET(sp->socket, set))
+                continue;
+            before = sp->sender ? test->bytes_sent : test->bytes_received;
+            r = sp->sender ? iperf_send_mt(sp) : iperf_recv_mt(sp);
+            if (r < 0) {
+                /* As with threads, a stream that fails outside the test proper just stops */
+                sp->io_active = 0;
+                if (test->state == TEST_RUNNING && !test->done)
+                    return -1;
+                continue;
+            }
+            /* Nothing moved: the socket is full or empty, or the sender is over its rate */
+            if ((sp->sender ? test->bytes_sent : test->bytes_received) == before ||
+                (sp->sender && !sp->green_light))
+                FD_CLR(sp->socket, set);
+            else
+                busy = 1;
+        }
+    }
+    return 0;
+}
+#endif /* IPERF_SINGLE_THREAD */
 
 int
 iperf_init_test(struct iperf_test *test)
@@ -4717,7 +4833,12 @@ iperf_print_results(struct iperf_test *test)
         }
 
         if (test->json_output && current_mode == upper_mode) {
+#if defined(__riscos__)
+            /* RISC OS port: there is no per-task CPU time to report (see cpu_util()) */
+            cJSON_AddItemToObject(test->json_end, "cpu_utilization_percent", iperf_json_printf("remote_total: %f  remote_user: %f  remote_system: %f", (double) test->remote_cpu_util[0], (double) test->remote_cpu_util[1], (double) test->remote_cpu_util[2]));
+#else
             cJSON_AddItemToObject(test->json_end, "cpu_utilization_percent", iperf_json_printf("host_total: %f  host_user: %f  host_system: %f  remote_total: %f  remote_user: %f  remote_system: %f", (double) test->cpu_util[0], (double) test->cpu_util[1], (double) test->cpu_util[2], (double) test->remote_cpu_util[0], (double) test->remote_cpu_util[1], (double) test->remote_cpu_util[2]));
+#endif /* __riscos__ */
             if (test->protocol->id == Ptcp) {
                 char *snd_congestion = NULL, *rcv_congestion = NULL;
                 if (stream_must_be_sender) {
@@ -4738,6 +4859,11 @@ iperf_print_results(struct iperf_test *test)
         }
         else {
             if (test->verbose) {
+#if defined(__riscos__)
+                /* RISC OS port: only the other end's, see cpu_util() */
+                if (stream_must_be_sender)
+                    iperf_printf(test, "CPU Utilization: %s %.1f%% (%.1f%%u/%.1f%%s)\n", report_remote, test->remote_cpu_util[0], test->remote_cpu_util[1], test->remote_cpu_util[2]);
+#else
                 if (stream_must_be_sender) {
                     if (test->bidirectional) {
                         iperf_printf(test, report_cpu, report_local, stream_must_be_sender?report_sender:report_receiver, test->cpu_util[0], test->cpu_util[1], test->cpu_util[2], report_remote, stream_must_be_sender?report_receiver:report_sender, test->remote_cpu_util[0], test->remote_cpu_util[1], test->remote_cpu_util[2]);
@@ -4745,6 +4871,7 @@ iperf_print_results(struct iperf_test *test)
                     } else
                         iperf_printf(test, report_cpu, report_local, stream_must_be_sender?report_sender:report_receiver, test->cpu_util[0], test->cpu_util[1], test->cpu_util[2], report_remote, stream_must_be_sender?report_receiver:report_sender, test->remote_cpu_util[0], test->remote_cpu_util[1], test->remote_cpu_util[2]);
                 }
+#endif /* __riscos__ */
                 if (test->protocol->id == Ptcp) {
                     char *snd_congestion = NULL, *rcv_congestion = NULL;
                     if (stream_must_be_sender) {
@@ -4941,7 +5068,11 @@ iperf_free_stream(struct iperf_stream *sp)
     struct iperf_interval_results *irp, *nirp;
 
     /* XXX: need to free interval list too! */
+#if defined(__riscos__)
+    free(sp->buffer);
+#else
     munmap(sp->buffer, sp->test->settings->blksize);
+#endif /* __riscos__ */
     if (sp->buffer_fd >= 0) {
         close(sp->buffer_fd);
         sp->buffer_fd = -1;
@@ -5009,6 +5140,18 @@ iperf_new_stream(struct iperf_test *test, int s, int sender)
     TAILQ_INIT(&sp->result->interval_results);
 
     /* Create and randomize the buffer */
+#if defined(__riscos__)
+    /* RISC OS port: there is no sendfile(), so the buffer needs no file behind it. */
+    size = test->settings->blksize;
+    if (sp->test->debug)
+        printf("Buffer %d bytes\n", size);
+    sp->buffer_fd = -1;
+    sp->buffer = (char *) malloc(size);
+    if (sp->buffer == NULL) {
+        i_errno = IECREATESTREAM;
+        goto err_exit_free_result;
+    }
+#else
     sp->buffer_fd = mkstemp(template);
     if (sp->buffer_fd == -1) {
         i_errno = IECREATESTREAM;
@@ -5034,6 +5177,7 @@ iperf_new_stream(struct iperf_test *test, int s, int sender)
         i_errno = IECREATESTREAM;
         goto err_exit_close_buffer;
     }
+#endif /* __riscos__ */
     sp->pending_size = 0;
 
     /* Set socket */
@@ -5074,9 +5218,13 @@ err_exit_close_diskfile:
         close(sp->diskfile_fd);
     }
 err_exit_munmap_buffer:
+#if defined(__riscos__)
+    free(sp->buffer);
+#else
     munmap(sp->buffer, sp->test->settings->blksize);
 err_exit_close_buffer:
     close(sp->buffer_fd);
+#endif /* __riscos__ */
 err_exit_free_result:
     free(sp->result);
 err_exit_free_sp:

@@ -1,0 +1,21 @@
+Package: iPerf3
+Priority: Optional
+Section: Network
+Maintainer: David Sharp <22786950+davidpsharp@users.noreply.github.com>
+Standards-Version: 0.6.0
+Version: 0.2.0-1
+Depends: SharedUnixLibrary (>= 1.16), ARMEABISupport (>= 1.03)
+Components: Apps.Network.!iPerf3 (Movable)
+Environment: vfp
+Homepage: https://davidsharp.com/riscos/#iperf3
+Licence: Free
+Description: Network speed tests with a live graph, using iperf3
+ !iPerf3 measures how fast your network really is, with another computer running
+ iperf3 (Windows, Mac, Linux or RISC OS) at the other end. It sends, receives or
+ does both at once, over TCP or UDP, and draws the speed as it goes.
+ .
+ It can also be the server that other computers test against. It keeps a
+ history, and saves graphs as Draw files and results as CSV or text.
+ .
+ Includes ESnet's iperf3 3.22.2, ported to RISC OS, which can be used from the
+ command line too. Needs RISC OS 5 on ARMv7 or later (Raspberry Pi 2 onwards).

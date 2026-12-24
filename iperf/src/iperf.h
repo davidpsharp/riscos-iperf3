@@ -64,6 +64,20 @@
 #include "iperf_pthread.h"
 
 /*
+ * RISC OS port: run every stream from the main select() loop, on non-blocking
+ * sockets, instead of giving each its own thread. UnixLib's threads share one
+ * RISC OS task, so a stream's blocking socket call stops the control loop too.
+ * It also builds elsewhere with -DIPERF_SINGLE_THREAD, for testing.
+ */
+#if defined(__riscos__) && !defined(IPERF_SINGLE_THREAD)
+#define IPERF_SINGLE_THREAD 1
+#endif
+#if defined(IPERF_SINGLE_THREAD)
+#undef HAVE_CLOCK_NANOSLEEP	/* pacing must not sleep in the only thread */
+#undef HAVE_NANOSLEEP
+#endif
+
+/*
  * Atomic types highly desired, but if not, we approximate what we need
  * with normal integers and warn.
  */
@@ -209,6 +223,7 @@ struct iperf_stream
 
     pthread_t thr;
     int thread_created;
+    int       io_active;	/* IPERF_SINGLE_THREAD: the main loop runs this stream */
     int       done;
 
     /* configurable members */

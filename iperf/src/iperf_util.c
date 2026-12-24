@@ -201,6 +201,15 @@ cpu_util(double pcpu[3])
     double userdiff;
     double systemdiff;
 
+#if defined(__riscos__)
+    /* RISC OS port: clock() and getrusage() count elapsed time here, not this
+     * task's CPU time, which would always say 100%. The other end needs a
+     * number, so it gets 0. */
+    if (pcpu != NULL)
+        pcpu[0] = pcpu[1] = pcpu[2] = 0.0;
+    return;
+#endif /* __riscos__ */
+
     if (pcpu == NULL) {
         iperf_time_now(&last);
         clast = clock();

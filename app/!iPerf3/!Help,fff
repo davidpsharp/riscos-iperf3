@@ -1,0 +1,45 @@
+iPerf3 @VERSION@
+Network speed tests with iperf3, on the RISC OS desktop
+
+!iPerf3 measures how fast your network really is, by sending data between this
+machine and another one running iperf3. The other end can be Linux, macOS,
+Windows or RISC OS. It needs RISC OS 5 on an ARMv7 machine or later (for example
+a Raspberry Pi 2, 3 or 4), and the SharedUnixLibrary and ARMEABISupport modules
+(PackMan installs both).
+
+Testing against another computer
+  1. On the other computer, run:   iperf3 -s
+  2. Click on !iPerf3's icon, choose Client, and type the other computer's name
+     or address in the Server box.
+  3. Choose Send, Receive or Both ways, and click on Start.
+
+Letting other computers test this one
+  Choose Server and click on Start. The window shows the address to use. On the
+  other computer, run:   iperf3 -c <address>
+  Each test that arrives is shown as it runs.
+
+The results window
+  Send is blue and Receive is orange. While a test runs, the big figure is the
+  speed now; afterwards it is the average. With several streams, each has a
+  faint line. Press Menu over the window to save the graph as a Draw file, or
+  the figures as CSV or text, or to copy them to the clipboard.
+
+  When this machine sends, the final average is what the other end received. If
+  the other end can count retransmissions or time round trips (Linux can), they
+  are shown at the bottom. RISC OS can't, so they're missing when it is sending.
+
+  UDP sends at the speed you ask for, whether or not the network can carry it.
+  The red bars show how much was lost.
+
+The command line
+  iperf3 itself is <iPerf3$Dir>.iperf3, for TaskWindows and scripts. It is ESnet's
+  iperf 3.22.2, and takes the usual options.
+
+Licences
+  !iPerf3 and the RISC OS changes to iperf3 are copyright David Sharp 2026, under
+  the BSD 3-Clause licence (see Licence). iperf3 is copyright The Regents of the
+  University of California and others (see iperf3-Licence). !iPerf3 isn't connected
+  with or endorsed by ESnet.
+
+Ported by David Sharp
+Source and new versions: https://github.com/davidpsharp/riscos-iperf3

@@ -1,0 +1,10 @@
+| !Run for !iPerf3. RISC OS port, copyright David Sharp 2026.
+Set iPerf3$Dir <Obey$Dir>
+IconSprites <iPerf3$Dir>.!Sprites
+RMEnsure UtilityModule 5.00 Error iPerf3 needs RISC OS 5
+RMEnsure SharedUnixLibrary 1.16 IfThere System:Modules.SharedULib Then RMLoad System:Modules.SharedULib
+RMEnsure SharedUnixLibrary 1.16 Error iPerf3 needs SharedUnixLibrary 1.16 or later. Install it with PackMan.
+RMEnsure ARMEABISupport 1.03 IfThere System:Modules.ARMEABISupport Then RMLoad System:Modules.ARMEABISupport
+RMEnsure ARMEABISupport 1.03 Error iPerf3 needs ARMEABISupport 1.03 or later. Install it with PackMan.
+WimpSlot -min 2048K -max 2048K
+Run <iPerf3$Dir>.!RunImage %*0

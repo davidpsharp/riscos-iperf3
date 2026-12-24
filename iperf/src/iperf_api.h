@@ -344,6 +344,11 @@ int iperf_set_send_state(struct iperf_test *test, signed char state);
 void iperf_check_throttle(struct iperf_stream *sp, struct iperf_time *nowP);
 int iperf_send_mt(struct iperf_stream *) /* __attribute__((hot)) */;
 int iperf_recv_mt(struct iperf_stream *);
+
+/* RISC OS port: the IPERF_SINGLE_THREAD replacements for the worker threads */
+int iperf_streams_start(struct iperf_test *);
+int iperf_streams_select(struct iperf_test *, fd_set *read_set, fd_set *write_set, struct timeval *timeout);
+int iperf_streams_run(struct iperf_test *, fd_set *read_set, fd_set *write_set);
 void iperf_catch_sigend(void (*handler)(int));
 void iperf_got_sigend(struct iperf_test *test, int sig) __attribute__ ((noreturn));
 void usage(void);

@@ -273,6 +273,7 @@ iperf_handle_message_server(struct iperf_test *test)
                 FD_CLR(sp->socket, &test->read_set);
                 FD_CLR(sp->socket, &test->write_set);
                 close(sp->socket);
+                sp->io_active = 0;	/* IPERF_SINGLE_THREAD */
             }
             test->reporter_callback(test);
             if (iperf_set_send_state(test, EXCHANGE_RESULTS) != 0)
@@ -303,6 +304,7 @@ iperf_handle_message_server(struct iperf_test *test)
                 FD_CLR(sp->socket, &test->read_set);
                 FD_CLR(sp->socket, &test->write_set);
                 close(sp->socket);
+                sp->io_active = 0;	/* IPERF_SINGLE_THREAD */
             }
             iperf_set_test_state(test, IPERF_DONE);
             break;
@@ -687,7 +689,11 @@ iperf_run_server(struct iperf_test *test)
             timeout = &used_timeout;
         }
 
+#if defined(IPERF_SINGLE_THREAD)
+        result = iperf_streams_select(test, &read_set, &write_set, timeout);
+#else
         result = select(test->max_fd + 1, &read_set, &write_set, NULL, timeout);
+#endif /* IPERF_SINGLE_THREAD */
         if (result < 0 && errno != EINTR) {
             cleanup_server(test);
             i_errno = IESELECT;
@@ -777,6 +783,12 @@ iperf_run_server(struct iperf_test *test)
 		}
                 FD_CLR(test->ctrl_sck, &read_set);
             }
+#if defined(IPERF_SINGLE_THREAD)
+            if (iperf_streams_run(test, &read_set, &write_set) < 0) {
+                cleanup_server(test);
+                return -1;
+            }
+#endif /* IPERF_SINGLE_THREAD */
 
             if (test->state == CREATE_STREAMS) {
                 if (FD_ISSET(test->prot_listener, &read_set)) {
@@ -960,6 +972,12 @@ iperf_run_server(struct iperf_test *test)
                         return -1;
 		    }
 
+#if defined(IPERF_SINGLE_THREAD)
+                    if (iperf_streams_start(test) < 0) {
+                        cleanup_server(test);
+                        return -1;
+                    }
+#else
                     /* Create and spin up threads */
                     pthread_attr_t attr;
                     if (pthread_attr_init(&attr) != 0) {
@@ -985,6 +1003,7 @@ iperf_run_server(struct iperf_test *test)
                         i_errno = IEPTHREADATTRDESTROY;
                         cleanup_server(test);
                     };
+#endif /* IPERF_SINGLE_THREAD */
 
                     /* Reset receive-progress baseline after workers are ready */
                     last_receive_blocks = test->blocks_received;
